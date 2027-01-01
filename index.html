@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>барахолка — симулятор перекупа</title>
+<link rel="stylesheet" href="css/style.css">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head>
+<body>
+<div id="stage">
+  <div class="phone">
+    <div class="statusbar">
+      <span id="clock">12:30</span>
+      <span class="island"></span>
+      <span class="sb-right">LTE ▮▮▮ 87%</span>
+    </div>
+    <header class="topbar">
+      <div class="userbox">
+        <div class="avatar user-avatar" id="userAvatar">🛒</div>
+        <div class="usernames">
+          <b id="userName">барахолка</b>
+          <span id="langLabel">барахолка</span>
+        </div>
+      </div>
+      <div class="topright">
+        <div class="wallet" id="wallet">3 500 ₽</div>
+        <button class="gear" id="gearBtn" title="Настройки">⚙</button>
+      </div>
+    </header>
+    <div class="goalbar">
+      <div class="goal-fill" id="goalFill"></div>
+      <span class="goal-text" id="goalText"></span>
+    </div>
+    <main id="screen"></main>
+    <nav class="nav" id="nav">
+      <button data-tab="feed"><span class="ni">🔎</span><span>Лента</span></button>
+      <button data-tab="inv"><span class="ni">📦</span><span>Инвентарь</span></button>
+      <button data-tab="repair"><span class="ni">🛠️</span><span>Ремонт</span></button>
+      <button data-tab="sales"><span class="ni">🏷️</span><span>Продажи</span></button>
+    </nav>
+    <div id="overlay" class="overlay hidden"></div>
+    <div id="toast" class="toast"></div>
+    <div id="modal" class="modal hidden"></div>
+  </div>
+  <div class="hint">Симулятор перекупа • цель — 10 000 000 ₽</div>
+</div>
+<script src="js/data.js"></script>
+<script src="js/art.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/i18n.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
