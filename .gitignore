@@ -1,2 +1,4 @@
 bot_config.json
 *.local.json
+bot.log
+bot.err.log
