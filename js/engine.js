@@ -1,5 +1,5 @@
-// Игровая логика: генерация объявлений, торг продавца, покупатели.
-const GOAL = 10000000;
+﻿// Игровая логика: генерация объявлений, торг продавца, покупатели.
+const GOAL = 5000000;
 let PLAYER_NAME = 'игрок';
 
 function rnd(a, b) { return a + Math.random() * (b - a); }
@@ -258,7 +258,7 @@ function sellerStep(chat, offer, personaKey) {
   }
   // Слишком низкое предложение
   if (offer < chat.floor) {
-    const soft = Math.random() < (0.42 - stubborn * 0.28) * (rr <= 2 ? 1 : 0.5);
+    const soft = Math.random() < (0.50 - stubborn * 0.28) * (rr <= 2 ? 1 : 0.55);
     if (soft) {
       const step = (chat.ask - chat.floor) * (0.03 + Math.random() * 0.05);
       chat.ask = Math.max(chat.floor, round10(chat.ask - step));
@@ -275,12 +275,13 @@ function sellerStep(chat, offer, personaKey) {
     return { kind: 'accept', price: chat.dealPrice };
   }
   // Иногда просто отказ (упёрся)
-  const refuseChance = (0.16 + stubborn * 0.32) * (rr <= 1 ? 1.25 : 0.8);
+  // чуть сговорчивее: отказ реже, уступка щедрее
+  const refuseChance = (0.11 + stubborn * 0.26) * (rr <= 1 ? 1.2 : 0.75);
   if (Math.random() < refuseChance) {
     return { kind: 'refuse', price: chat.ask, offer: offer };
   }
   // Частичная уступка в сторону предложения, но не ниже floor
-  const greed = 0.30 + Math.random() * 0.25 + stubborn * 0.15;
+  const greed = 0.36 + Math.random() * 0.24 + stubborn * 0.13;
   let newAsk = round10(chat.ask - (chat.ask - offer) * greed);
   if (newAsk < chat.floor) newAsk = chat.floor;
   if (newAsk > chat.ask) newAsk = chat.ask;
@@ -308,10 +309,10 @@ function createBuyers(sale) {
   for (let i = 0; i < count; i++) {
     const pkey = pkeys.splice(rndInt(0, pkeys.length - 1), 1)[0] || choice(PERSONA_KEYS);
     const persona = PERSONAS[pkey];
-    let max = round10(fair * rnd(0.86, 1.06));
-    if (max > sale.ask * 1.15) max = round10(sale.ask * 1.15);
+    let max = round10(fair * rnd(0.90, 1.10));
+    if (max > sale.ask * 1.22) max = round10(sale.ask * 1.22);
     if (max < sale.ask * 0.55) max = round10(sale.ask * 0.75);
-    const offer = round10(Math.max(100, max * rnd(0.58, 0.85)));
+    const offer = round10(Math.max(100, max * rnd(0.64, 0.88)));
     buyers.push({
       id: 'B' + base.toString(36) + i,
       persona: pkey,
@@ -338,6 +339,7 @@ function buyerIntro(buyer, sale) {
 
 // playerPrice — число или null
 function buyerStep(buyer, sale, playerPrice) {
+  // покупатели чуть сговорчивее: выше потолок и быстрее идут навстречу
   if (buyer.status === 'deal' || buyer.status === 'left') return { kind: 'closed' };
   if (playerPrice == null) return { kind: 'nooffer' };
   if (playerPrice <= buyer.offer) {
@@ -348,7 +350,7 @@ function buyerStep(buyer, sale, playerPrice) {
   if (playerPrice <= buyer.max) {
     if (buyer.rounds === 0) {
       buyer.rounds++;
-      const nw = Math.min(playerPrice, Math.max(buyer.offer, round10(playerPrice * 0.955)));
+      const nw = Math.min(playerPrice, Math.max(buyer.offer, round10(playerPrice * 0.97)));
       buyer.offer = nw;
       return { kind: 'push', price: nw };
     }
@@ -357,12 +359,15 @@ function buyerStep(buyer, sale, playerPrice) {
     return { kind: 'deal', price: playerPrice };
   }
   buyer.rounds++;
-  if (buyer.rounds >= 3) {
+  if (buyer.rounds >= 4) {
     buyer.status = 'left';
     return { kind: 'leave' };
   }
-  const nw = Math.min(buyer.max, round10(buyer.offer + (Math.min(playerPrice, buyer.max) - buyer.offer) * 0.55));
+  const nw = Math.min(buyer.max, round10(buyer.offer + (Math.min(playerPrice, buyer.max) - buyer.offer) * 0.68));
   buyer.offer = nw;
   if (nw >= buyer.max * 0.995) return { kind: 'max', price: nw };
   return { kind: 'raise', price: nw };
 }
+
+
+

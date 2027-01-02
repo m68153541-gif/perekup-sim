@@ -1,16 +1,21 @@
-﻿// Интерфейс, состояние, Telegram WebApp, настройки
-const SAVE_KEY = 'perekup_sim_v2';
+﻿// Интерфейс, состояние, Telegram WebApp, настройки, подарки
+const SAVE_KEY = 'perekup_sim_v3';
+const HELLO_BONUS = 1000;
+const DAILY_BONUS = 1500;
+const DAILY_MS = 24 * 3600 * 1000;
 let state = null;
 let tab = 'feed';
-let overlay = null; // {type:'item'|'seller'|'buyer'|'settings', ...}
+let overlay = null;
 let tg = null;
+let chatDraft = '';
 
 function newState() {
   return {
     money: 3500, passed: false, listings: [], inv: [], sales: [], uid: 1,
     bought: 0, sold: 0, earned: 0, repairSel: null, intro: false,
     settings: { lang: 'ru', theme: 'light', haptics: true },
-    player: null
+    player: null,
+    gifts: { hello: false, lastDaily: 0, streak: 0 }
   };
 }
 function normalize(s) {
@@ -18,11 +23,15 @@ function normalize(s) {
   if (!s.settings.lang) s.settings.lang = 'ru';
   if (!s.settings.theme) s.settings.theme = 'light';
   if (s.settings.haptics == null) s.settings.haptics = true;
+  if (!s.gifts) s.gifts = { hello: false, lastDaily: 0, streak: 0 };
+  if (s.gifts.hello == null) s.gifts.hello = false;
+  if (s.gifts.lastDaily == null) s.gifts.lastDaily = 0;
+  if (s.gifts.streak == null) s.gifts.streak = 0;
   return s;
 }
 function loadState() {
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
+    const raw = localStorage.getItem(SAVE_KEY) || localStorage.getItem('perekup_sim_v2');
     if (!raw) return null;
     const s = JSON.parse(raw);
     if (s && typeof s.money === 'number') return normalize(s);
@@ -80,8 +89,8 @@ function applyLang() {
   document.querySelector('.hint').textContent = T('hint');
   document.title = T('app.name') + ' — ' + T('hint');
   const nav = document.querySelectorAll('#nav button');
-  const keys = ['tab.feed', 'tab.inv', 'tab.repair', 'tab.sales'];
-  nav.forEach((b, i) => { b.lastChild.textContent = T(keys[i]); });
+  const keys = ['tab.feed', 'tab.inv', 'tab.repair', 'tab.sales', 'tab.gifts'];
+  nav.forEach((b, i) => { if (keys[i]) b.lastChild.textContent = T(keys[i]); });
   document.getElementById('langLabel').textContent = T('app.name');
   document.getElementById('gearBtn').title = T('settings.title');
 }
@@ -100,18 +109,23 @@ function render() {
   document.getElementById('goalText').textContent = T('goal.progress', { v: fmt(state.money) });
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   const sc = document.getElementById('screen');
-  const keep = sc.scrollTop;
   if (tab === 'feed') sc.innerHTML = feedHTML();
   else if (tab === 'inv') sc.innerHTML = invHTML();
   else if (tab === 'repair') sc.innerHTML = repairHTML();
+  else if (tab === 'gifts') sc.innerHTML = giftsHTML();
   else sc.innerHTML = salesHTML();
+  sc.scrollTop = sc.scrollTop; // не сбрасываем
   renderOverlay();
-  void keep;
 }
 
 function renderOverlay() {
   const ov = document.getElementById('overlay');
   if (!overlay) { ov.classList.add('hidden'); ov.innerHTML = ''; return; }
+  // запоминаем, было ли поле чата в фокусе и где стояла каретка
+  const prev = document.getElementById('chatInput');
+  const wasFocused = !!(prev && document.activeElement === prev);
+  const caretPos = wasFocused ? (prev.selectionStart == null ? prev.value.length : prev.selectionStart) : null;
+  if (prev && !wasFocused && chatDraft === '') chatDraft = prev.value;
   ov.classList.remove('hidden');
   if (overlay.type === 'item') ov.innerHTML = itemHTML(overlay.id);
   else if (overlay.type === 'seller') ov.innerHTML = sellerChatHTML(overlay.id);
@@ -119,28 +133,53 @@ function renderOverlay() {
   else if (overlay.type === 'settings') ov.innerHTML = settingsHTML();
   const msgs = ov.querySelector('.msgs');
   if (msgs) msgs.scrollTop = msgs.scrollHeight;
+  // восстанавливаем черновик, фокус и каретку
+  const inp = document.getElementById('chatInput');
+  if (inp) {
+    if (chatDraft) inp.value = chatDraft;
+    if (wasFocused) {
+      try {
+        inp.focus({ preventScroll: true });
+        const p = caretPos == null ? inp.value.length : Math.min(caretPos, inp.value.length);
+        inp.setSelectionRange(p, p);
+      } catch (e) { try { inp.focus(); } catch (e2) {} }
+    }
+  }
 }
 
 // ---------- лента ----------
+function personaAvatar(name, color, size) {
+  return '<div class="avatar" style="background:' + color + ';width:' + (size || 22) + 'px;height:' + (size || 22) + 'px;font-size:' + Math.round((size || 22) * 0.5) + 'px;flex:0 0 ' + (size || 22) + 'px">' + esc((name || '?')[0]) + '</div>';
+}
+
+function defChips(L, max) {
+  if (!L.defects.length) return '<span class="chip-good">✓ ' + (LANG === 'ru' ? 'без поломок' : 'OK') + '</span>';
+  const defs = L.defects.map(defById);
+  const shown = defs.slice(0, max || 2);
+  let h = '';
+  shown.forEach(d => { h += '<span class="chip-bad" title="' + esc(d.short) + '">' + esc(d.short) + '</span>'; });
+  if (defs.length > shown.length) h += '<span class="chip-more">+' + (defs.length - shown.length) + '</span>';
+  return h;
+}
+
 function cardHTML(L) {
   const m = PHONES[L.model];
-  const defs = L.defects.map(defById);
-  const defHtml = defs.length
-    ? '<div class="defect">' + T('card.defect', { d: esc(defs.map(d => d.short).join(', ')) }) + '</div>'
-    : '<div class="defect ok">' + T('card.ok') + '</div>';
+  const P = PERSONAS[L.persona];
   return '<div class="card" onclick="openItem(\'' + L.id + '\')">' +
-    '<div class="photo">' + phoneArt(m, L.seed) + '</div>' +
+    '<div class="photo">' + phoneArt(m, L.seed) + '<div class="photo-tag">' + m.y + '</div></div>' +
     '<div class="info">' +
-      '<div><div class="price">' + fmt(L.ask) + '</div>' +
-      '<div class="name">' + esc(fullName(m)) + '</div>' + defHtml + '</div>' +
-      '<div class="meta">' + esc(L.city) + ' · ' + fmtTime(L.ts) + ' · ' + esc(L.sellerName) + '</div>' +
+      '<div class="price-line"><span class="price">' + fmt(L.ask) + '</span>' + (L.defects.length === 0 ? '<span class="chip-good small">✓</span>' : '') + '</div>' +
+      '<div class="name">' + esc(fullName(m)) + '</div>' +
+      '<div class="chips">' + defChips(L, 2) + '</div>' +
+      '<div class="meta">' + personaAvatar(L.sellerName, P.avatar, 18) + '<span>' + esc(L.sellerName) + ' · ' + esc(L.city) + ' · ' + fmtTime(L.ts) + '</span></div>' +
     '</div></div>';
 }
 
 function feedHTML() {
   let h = '<div class="feed-head">' +
-    '<span class="chip">' + T('feed.chip', { n: state.listings.length }) + '</span>' +
-    '<button class="refresh-btn" onclick="refreshFeed()"><span class="ico">⟳</span> ' + T('feed.refresh') + '</button></div>';
+    '<div><div class="page-h1">' + (LANG === 'ru' ? 'Объявления' : T('tab.feed')) + '</div>' +
+    '<div class="page-sub">' + T('feed.chip', { n: state.listings.length }) + '</div></div>' +
+    '<button class="refresh-btn" onclick="refreshFeed()"><span class="ico">⟳</span>' + T('feed.refresh') + '</button></div>';
   if (!state.listings.length) h += '<div class="empty">' + T('feed.empty') + '</div>';
   h += '<div class="cards">';
   state.listings.forEach(L => { h += cardHTML(L); });
@@ -158,13 +197,14 @@ function refreshFeed() {
 }
 
 function openItem(id) { haptic('light'); overlay = { type: 'item', id: id }; renderOverlay(); }
-function closeOverlay() { overlay = null; renderOverlay(); }
+function closeOverlay() { chatDraft = ''; overlay = null; renderOverlay(); }
 
 // ---------- страница товара ----------
 function itemHTML(id) {
   const L = state.listings.find(x => x.id === id);
   if (!L) return '<div class="page-head"><button class="back" onclick="closeOverlay()">←</button><div class="page-title">' + T('item.missing') + '</div></div>';
   const m = PHONES[L.model];
+  const P = PERSONAS[L.persona];
   const fairEst = Math.round(fairPrice(m, L.defects));
   let defList;
   if (!L.defects.length) {
@@ -178,12 +218,14 @@ function itemHTML(id) {
   return '<div class="page-head"><button class="back" onclick="closeOverlay()">←</button><div class="page-title">' + esc(fullName(m)) + '</div></div>' +
     '<div class="page-body">' +
       '<div class="hero">' + phoneArt(m, L.seed) + '</div>' +
-      '<div class="price-row"><span class="big-price">' + fmt(L.ask) + '</span><span class="market-hint">' + T('item.market', { v: fmt(fairEst) }) + '</span></div>' +
+      '<div class="price-row"><span class="big-price">' + fmt(L.ask) + '</span><span class="price-pill">' + T('item.market', { v: fmt(fairEst) }) + '</span></div>' +
       '<div class="prod-title">' + esc(fullName(m)) + '</div>' +
       '<div class="prod-sub">' + m.y + ' · ' + T(m.t === 'b' ? 'kind.button' : 'kind.smart') + ' · ' + esc(L.city) + '</div>' +
+      '<div class="chips" style="margin-top:8px">' + defChips(L, 6) + '</div>' +
       '<div class="block"><h4>' + T('item.desc') + '</h4><p>' + esc(L.desc) + '</p></div>' +
       '<div class="block"><h4>' + T('item.broken') + '</h4>' + defList + '</div>' +
-      '<div class="block"><h4>' + T('item.seller') + '</h4><div class="contact"><b>' + esc(L.sellerName) + '</b> · ' + esc(T('persona.' + L.persona)) + '<br>📞 ' + esc(L.phone) + '<br>✉ ' + esc(L.email) + '<br>📍 ' + esc(L.city) + ', ' + esc(L.addr) + '</div></div>' +
+      '<div class="block"><h4>' + T('item.seller') + '</h4><div class="seller-row">' + personaAvatar(L.sellerName, P.avatar, 40) +
+        '<div class="contact"><b>' + esc(L.sellerName) + '</b> · ' + esc(T('persona.' + L.persona)) + '<br>📞 ' + esc(L.phone) + '<br>✉ ' + esc(L.email) + '<br>📍 ' + esc(L.city) + ', ' + esc(L.addr) + '</div></div></div>' +
       '<div class="action-row"><button class="btn" onclick="openSeller(\'' + L.id + '\')">' + T('item.write') + '</button>' +
       '<button class="btn primary" onclick="buyNow(\'' + L.id + '\')">' + T('item.buy', { v: fmt(L.chat && L.chat.status === 'deal' ? L.chat.dealPrice : L.ask) }) + '</button></div>' +
     '</div>';
@@ -208,6 +250,7 @@ function buyNow(id) {
 
 // ---------- чат с продавцом ----------
 function openSeller(id) {
+  chatDraft = '';
   const L = state.listings.find(x => x.id === id);
   if (!L) return;
   startSellerChat(L);
@@ -244,11 +287,11 @@ function sellerChatHTML(id) {
     sugg += '<button class="sugg" onclick="quickDefect(\'' + L.id + '\')">' + T('chat.defect') + '</button>';
   }
   return '<div class="chat-wrap">' +
-    '<div class="page-head"><button class="back" onclick="openItem(\'' + L.id + '\')">←</button><div class="page-title">' + esc(L.sellerName) + '</div><div class="market-hint">' + fmt(ch.ask) + '</div></div>' +
-    '<div class="chat-meta"><div class="avatar" style="background:' + P.avatar + '">' + esc(L.sellerName[0]) + '</div><div><b>' + esc(fullName(m)) + '</b> · ' + esc(T('persona.' + L.persona)) + '<br>' + esc(ch.status === 'deal' ? T('chat.agreed', { v: fmt(ch.dealPrice) }) : T('chat.trading', { v: fmt(ch.ask) })) + '</div></div>' +
+    '<div class="page-head"><button class="back" onclick="openItem(\'' + L.id + '\')">←</button><div class="page-title">' + esc(L.sellerName) + '</div><div class="price-pill">' + fmt(ch.ask) + '</div></div>' +
+    '<div class="chat-meta">' + personaAvatar(L.sellerName, P.avatar, 34) + '<div><b>' + esc(fullName(m)) + '</b> · ' + esc(T('persona.' + L.persona)) + '<br>' + esc(ch.status === 'deal' ? T('chat.agreed', { v: fmt(ch.dealPrice) }) : T('chat.trading', { v: fmt(ch.ask) })) + '</div></div>' +
     '<div class="msgs">' + msgs + '</div>' +
     '<div class="chat-suggest">' + sugg + dealBtn + '</div>' +
-    '<div class="chat-input"><input id="chatInput" placeholder="' + T('chat.input_seller') + '" onkeydown="if(event.key===\'Enter\')sendSellerMsg()">' +
+    '<div class="chat-input"><input id="chatInput" autocomplete="off" autocapitalize="sentences" enterkeyhint="send" oninput="chatDraft=this.value" placeholder="' + T('chat.input_seller') + '" onkeydown="if(event.key===\'Enter\')sendSellerMsg()">' +
     '<button class="send-btn" onclick="sendSellerMsg()">➤</button></div>' +
     '</div>';
 }
@@ -328,12 +371,14 @@ async function sendSellerMsg() {
   const text = inp.value.trim();
   if (!text) return;
   inp.value = '';
+  chatDraft = '';
   if (overlay && overlay.type === 'seller') await sellerSay(overlay.id, text);
+  const again = document.getElementById('chatInput'); if (again) { try { again.focus({ preventScroll: true }); } catch (e) {} }
 }
 
 // ---------- инвентарь ----------
 function invHTML() {
-  let h = '<div class="feed-head"><span class="chip">' + T('inv.title', { n: state.inv.length }) + '</span><button class="refresh-btn" onclick="refreshFeed()"><span class="ico">⟳</span> ' + T('feed.refresh') + '</button></div>';
+  let h = '<div class="feed-head"><div><div class="page-h1">' + T('tab.inv') + '</div><div class="page-sub">' + T('inv.title', { n: state.inv.length }) + '</div></div></div>';
   if (!state.inv.length) { h += '<div class="empty">' + T('inv.empty') + '</div>'; return h; }
   state.inv.slice().reverse().forEach(it => {
     const m = PHONES[it.model];
@@ -343,7 +388,7 @@ function invHTML() {
       '<div class="body">' +
         '<div class="nm">' + esc(fullName(m)) + '</div>' +
         '<div class="sub">' + T('inv.paid', { v: fmt(it.paid), r: fmt(Math.round(fairPrice(m, it.defects))) }) + '</div>' +
-        (defs.length ? '<div class="dl">⚠ ' + esc(defs.map(d => d.short).join(', ')) + '</div>' : '<div class="ok">' + T('inv.ideal') + '</div>') +
+        (defs.length ? '<div class="chips" style="margin-top:4px">' + defChips(it, 3) + '</div>' : '<div class="ok">' + T('inv.ideal') + '</div>') +
         '<div style="display:flex;gap:6px;margin-top:7px">' +
           (defs.length ? '<button class="btn small" onclick="gotoRepair(' + it.uid + ')">' + T('inv.repair') + '</button>' : '') +
           '<button class="btn small primary" onclick="openSellModal(' + it.uid + ')">' + T('inv.sell') + '</button>' +
@@ -361,10 +406,11 @@ function repairHTML() {
   let it = state.inv.find(x => x.uid === state.repairSel);
   if (!it) { it = state.inv[state.inv.length - 1]; state.repairSel = it.uid; }
   const m = PHONES[it.model];
-  let h = '<div class="sec-title">' + T('repair.pick') + '</div><div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:8px">';
+  let h = '<div class="page-h1" style="margin:2px 4px 6px">' + T('tab.repair') + '</div>';
+  h += '<div class="sec-title">' + T('repair.pick') + '</div><div class="hscroll">';
   state.inv.forEach(x => {
     const mm = PHONES[x.model];
-    h += '<button class="sugg" style="' + (x.uid === it.uid ? 'border-color:#00aaff;background:#eef8ff' : '') + '" onclick="gotoRepair(' + x.uid + ')">' + esc(mm.b + ' ' + mm.n) + '</button>';
+    h += '<button class="sugg' + (x.uid === it.uid ? ' active' : '') + '" onclick="gotoRepair(' + x.uid + ')">' + esc(mm.b + ' ' + mm.n) + '</button>';
   });
   h += '</div>';
   h += '<div class="inv-card"><div class="photo">' + phoneArt(m, it.uid) + '</div><div class="body"><div class="nm">' + esc(fullName(m)) + '</div><div class="sub">' + T('inv.paid', { v: fmt(it.paid), r: fmt(Math.round(m.p)) }) + '</div></div></div>';
@@ -377,7 +423,7 @@ function repairHTML() {
     const d = defById(did);
     const cost = defectRepairCost(m, did);
     const can = state.money >= cost;
-    h += '<div class="defrow"><div><div class="dn">' + esc(d.name) + '</div><div class="ds">' + T('repair.loss', { v: fmt(m.p * d.hit) }) + '</div></div>' +
+    h += '<div class="defrow"><div style="min-width:0"><div class="dn">' + esc(d.name) + '</div><div class="ds">' + T('repair.loss', { v: fmt(m.p * d.hit) }) + '</div></div>' +
       '<button class="btn small ' + (can ? 'primary' : '') + '" ' + (can ? '' : 'disabled') + ' onclick="repairDefect(' + it.uid + ',\'' + did + '\')">' + T('repair.fix', { v: fmt(cost) }) + '</button></div>';
   });
   const all = repairCostAll(m, it.defects);
@@ -469,7 +515,8 @@ function deleteBuyer(saleUid, buyerId) {
 
 function salesHTML() {
   const active = state.sales.filter(s => s.status === 'active').length;
-  let h = '<div class="stat-sales">' +
+  let h = '<div class="page-h1" style="margin:2px 4px 8px">' + T('tab.sales') + '</div>' +
+    '<div class="stat-sales">' +
     '<div class="stat"><div class="v">' + (state.sold || 0) + '</div><div class="l">' + T('sales.sold') + '</div></div>' +
     '<div class="stat"><div class="v">' + fmtShort(state.earned || 0) + ' ₽</div><div class="l">' + T('sales.revenue') + '</div></div>' +
     '<div class="stat"><div class="v">' + active + '</div><div class="l">' + T('sales.active') + '</div></div></div>';
@@ -484,20 +531,22 @@ function salesHTML() {
         if (b.status === 'waiting') return;
         const newbie = b.status === 'active' && b.rounds === 0;
         const sub = b.status === 'active' ? T('sales.offers', { v: fmt(b.offer) }) : (b.status === 'left' ? T('sales.left') : T('sales.wait'));
+        const P = PERSONAS[b.persona];
         buyers += '<div class="buyer-row" onclick="openBuyer(\'' + s.uid + '\',\'' + b.id + '\')">' +
-          '<div style="min-width:0"><div class="bn">' + (newbie ? '<span class="dotnew"></span>' : '') + esc(b.name) + ' · ' + esc(T('persona.' + b.persona)) + '</div>' +
-          '<div style="font-size:11px;color:#8a94a3">' + esc(sub) + '</div></div>' +
-          '<div style="display:flex;align-items:center;gap:4px"><div class="bo">' + fmt(b.offer) + ' →</div>' +
-          '<button class="trash" title="' + T('sales.deleted') + '" onclick="event.stopPropagation();deleteBuyer(\'' + s.uid + '\',\'' + b.id + '\')">🗑</button></div></div>';
+          personaAvatar(b.name, P.avatar, 28) +
+          '<div style="min-width:0;flex:1"><div class="bn">' + (newbie ? '<span class="dotnew"></span>' : '') + esc(b.name) + ' · ' + esc(T('persona.' + b.persona)) + '</div>' +
+          '<div class="bsub">' + esc(sub) + '</div></div>' +
+          '<div class="bo">' + fmt(b.offer) + '</div>' +
+          '<button class="trash" title="' + T('sales.deleted') + '" onclick="event.stopPropagation();deleteBuyer(\'' + s.uid + '\',\'' + b.id + '\')">🗑</button></div>';
       });
       if (!s.buyers.some(b => b.status !== 'waiting')) buyers = '<div class="sub" style="margin-top:6px;font-size:11.5px;color:#8a94a3">' + T('sales.waiting') + '</div>';
     } else {
       buyers = '<div class="st sold">' + T('sales.soldFor', { v: fmt(s.soldFor) }) + (s.soldTo ? ' · ' + esc(s.soldTo) : '') + '</div>';
     }
     h += '<div class="sale-card"><div class="photo">' + phoneArt(m, (s.uid.length + s.model) | 0) + '</div><div class="body">' +
-      '<div class="nm" style="font-weight:700;font-size:13.5px">' + esc(fullName(m)) + '</div>' +
+      '<div class="nm" style="font-weight:800;font-size:14px">' + esc(fullName(m)) + '</div>' +
       '<div class="st' + (sold ? ' sold' : '') + '">' + (sold ? '' : T('sales.tag', { v: fmt(s.ask) })) + '</div>' +
-      (defs.length ? '<div class="dl" style="font-size:11.5px;color:#c2410c">⚠ ' + esc(defs.map(d => d.short).join(', ')) + '</div>' : '') +
+      (defs.length ? '<div class="chips" style="margin-top:4px">' + defChips(s, 3) + '</div>' : '') +
       buyers +
       (sold ? '' : '<button class="link-btn" onclick="cancelSale(\'' + s.uid + '\')">' + T('sales.remove') + '</button>') +
       '</div></div>';
@@ -506,7 +555,7 @@ function salesHTML() {
 }
 
 // ---------- чат с покупателем ----------
-function openBuyer(saleUid, buyerId) { overlay = { type: 'buyer', sale: saleUid, buyer: buyerId }; renderOverlay(); }
+function openBuyer(saleUid, buyerId) { chatDraft = ''; overlay = { type: 'buyer', sale: saleUid, buyer: buyerId }; renderOverlay(); }
 
 function buyerLine(b, sale, kind) {
   const pre = (typeof BUYER_PREFIX !== 'undefined' && BUYER_PREFIX[b.persona]) || '';
@@ -542,11 +591,11 @@ function buyerChatHTML(saleUid, buyerId) {
   return '<div class="chat-wrap">' +
     '<div class="page-head"><button class="back" onclick="overlay=null;renderOverlay()">←</button><div class="page-title">' + esc(b.name) + '</div>' +
     '<button class="trash" title="' + T('sales.deleted') + '" onclick="deleteBuyer(\'' + sale.uid + '\',\'' + b.id + '\')">🗑</button>' +
-    '<div class="market-hint">' + fmt(sale.ask) + '</div></div>' +
-    '<div class="chat-meta"><div class="avatar" style="background:' + P.avatar + '">' + esc(b.name[0]) + '</div><div><b>' + esc(fullName(m)) + '</b> · ' + esc(T('persona.' + b.persona)) + '<br>' + esc(statusLine) + '</div></div>' +
+    '<div class="price-pill">' + fmt(sale.ask) + '</div></div>' +
+    '<div class="chat-meta">' + personaAvatar(b.name, P.avatar, 34) + '<div><b>' + esc(fullName(m)) + '</b> · ' + esc(T('persona.' + b.persona)) + '<br>' + esc(statusLine) + '</div></div>' +
     '<div class="msgs">' + msgs + '</div>' +
     '<div class="chat-suggest">' + sugg + '</div>' +
-    '<div class="chat-input"><input id="chatInput" placeholder="' + T('chat.input_buyer') + '" onkeydown="if(event.key===\'Enter\')sendBuyerMsg()">' +
+    '<div class="chat-input"><input id="chatInput" autocomplete="off" autocapitalize="sentences" enterkeyhint="send" oninput="chatDraft=this.value" placeholder="' + T('chat.input_buyer') + '" onkeydown="if(event.key===\'Enter\')sendBuyerMsg()">' +
     '<button class="send-btn" onclick="sendBuyerMsg()">➤</button></div>' +
     '</div>';
 }
@@ -632,7 +681,9 @@ async function sendBuyerMsg() {
   const text = inp.value.trim();
   if (!text) return;
   inp.value = '';
+  chatDraft = '';
   if (!overlay || overlay.type !== 'buyer') return;
+  const again = document.getElementById('chatInput'); if (again) { try { again.focus({ preventScroll: true }); } catch (e) {} }
   const sale = state.sales.find(x => x.uid === overlay.sale);
   const b = sale && sale.buyers.find(y => y.id === overlay.buyer);
   if (!sale || !b) return;
@@ -647,7 +698,93 @@ function sendBuyerMsgText(saleUid, buyerId, text) {
   buyerSay(sale, b, text);
 }
 
-// ---------- таймер: приход покупателей ----------
+// ---------- подарки ----------
+function fmtDur(ms) {
+  if (ms <= 0) return '0:00';
+  const s = Math.ceil(ms / 1000);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return (h > 0 ? h + ' ч ' : '') + (h > 0 || m > 0 ? m + ' мин ' : '') + sec + ' с';
+}
+function giftState() {
+  const now = Date.now();
+  const g = state.gifts;
+  const helloReady = !g.hello;
+  const dailyLeft = g.lastDaily ? Math.max(0, g.lastDaily + DAILY_MS - now) : 0;
+  const dailyReady = dailyLeft <= 0;
+  return { helloReady, dailyReady, dailyLeft, now };
+}
+function giftBoxSVG() {
+  return '<svg viewBox="0 0 120 120" class="gift-svg" aria-hidden="true">' +
+    '<defs><linearGradient id="gb1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff7a8a"/><stop offset="1" stop-color="#e11d48"/></linearGradient>' +
+    '<linearGradient id="gb2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fb7185"/><stop offset="1" stop-color="#be123c"/></linearGradient></defs>' +
+    '<ellipse cx="60" cy="108" rx="40" ry="7" fill="#000" opacity=".15"/>' +
+    '<rect x="22" y="52" width="76" height="52" rx="10" fill="url(#gb2)"/>' +
+    '<rect x="16" y="40" width="88" height="22" rx="8" fill="url(#gb1)"/>' +
+    '<rect x="53" y="40" width="14" height="64" fill="#fde68a"/>' +
+    '<rect x="16" y="46" width="88" height="10" fill="#fde68a" opacity=".85"/>' +
+    '<path d="M60 40 C 40 14, 22 26, 44 40 Z" fill="#fbbf24"/><path d="M60 40 C 80 14, 98 26, 76 40 Z" fill="#fbbf24"/>' +
+    '<circle cx="60" cy="40" r="9" fill="#fde68a"/>' +
+    '<circle cx="30" cy="66" r="3" fill="#fff" opacity=".5"/><circle cx="88" cy="78" r="4" fill="#fff" opacity=".35"/></svg>';
+}
+function giftsHTML() {
+  const gs = giftState();
+  const g = state.gifts;
+  let h = '<div class="gifts-hero">' + giftBoxSVG() +
+    '<div class="gh-title">' + T('gifts.title') + '</div>' +
+    '<div class="gh-sub">' + T('gifts.how') + '</div></div>';
+  // бонус за вход
+  h += '<div class="gift-card' + (gs.helloReady ? ' ready' : '') + '">' +
+    '<div class="gc-ico">🎁</div>' +
+    '<div class="gc-body"><div class="gc-title">' + T('gifts.hello') + '</div>' +
+    '<div class="gc-sub">' + (gs.helloReady ? '+' + fmt(HELLO_BONUS) + ' — ' + (LANG === 'ru' ? 'только один раз' : 'one time') : T('gifts.helloDone')) + '</div></div>' +
+    (gs.helloReady
+      ? '<button class="btn primary gc-btn" onclick="claimHello()">' + T('gifts.claim') + '</button>'
+      : '<span class="gc-done">✓</span>') +
+    '</div>';
+  // ежедневный подарок
+  h += '<div class="gift-card' + (gs.dailyReady ? ' ready' : '') + '">' +
+    '<div class="gc-ico gold">💎</div>' +
+    '<div class="gc-body"><div class="gc-title">' + T('gifts.daily') + ' · +' + fmt(DAILY_BONUS) + '</div>' +
+    '<div class="gc-sub" id="dailySub">' + (gs.dailyReady ? T('gifts.ready') : T('gifts.nextDaily', { t: fmtDur(gs.dailyLeft) })) + '</div></div>' +
+    (gs.dailyReady
+      ? '<button class="btn green gc-btn" onclick="claimDaily()">' + T('gifts.claim') + '</button>'
+      : '<span class="gc-done" id="dailyTimer">' + fmtDur(gs.dailyLeft) + '</span>') +
+    '</div>';
+  if (g.streak > 0) h += '<div class="gift-streak">🔥 ' + T('gifts.streak', { n: g.streak }) + '</div>';
+  h += '<div class="block"><p style="font-size:12px;color:#6b7280">' + T('gifts.later') + '</p></div>';
+  return h;
+}
+function claimHello() {
+  if (state.gifts.hello) return;
+  state.gifts.hello = true;
+  state.money += HELLO_BONUS;
+  save(); render(); haptic('success');
+  showToast(T('gifts.helloGot', { v: fmt(HELLO_BONUS) }));
+  checkGoal();
+}
+function claimDaily() {
+  const gs = giftState();
+  if (!gs.dailyReady) return;
+  const g = state.gifts;
+  const prev = g.lastDaily || 0;
+  g.streak = (prev && (Date.now() - prev) < DAILY_MS * 2) ? (g.streak || 0) + 1 : 1;
+  g.lastDaily = Date.now();
+  state.money += DAILY_BONUS;
+  save(); render(); haptic('success');
+  showToast(T('gifts.got', { v: fmt(DAILY_BONUS) }));
+  checkGoal();
+}
+function updateGiftTimers() {
+  if (tab !== 'gifts') return;
+  const gs = giftState();
+  const el = document.getElementById('dailySub');
+  const tm = document.getElementById('dailyTimer');
+  if (el) el.textContent = gs.dailyReady ? T('gifts.ready') : T('gifts.nextDaily', { t: fmtDur(gs.dailyLeft) });
+  if (tm) tm.textContent = fmtDur(gs.dailyLeft);
+  if (gs.dailyReady && document.querySelector('.gift-card:not(.ready) #dailyTimer')) render();
+}
+
+// ---------- таймер ----------
 function tick() {
   const now = Date.now();
   let changed = false;
@@ -665,12 +802,12 @@ function tick() {
   if (changed) {
     save();
     if (overlay && overlay.type === 'buyer') renderOverlay();
-    else if (overlay && overlay.type === 'settings') { /* не мешаем */ }
     if (tab === 'sales' && (!overlay || overlay.type !== 'buyer')) {
       const sc = document.getElementById('screen');
       if (sc) sc.innerHTML = salesHTML();
     }
   }
+  updateGiftTimers();
 }
 
 // ---------- настройки ----------
@@ -751,7 +888,7 @@ function applyPlayer() {
     PLAYER_NAME = 'игрок';
     nameEl.textContent = T('app.name');
     avEl.textContent = '🛒';
-    avEl.style.background = '#00aaff';
+    avEl.style.background = 'linear-gradient(135deg,#00aaff,#7b61ff)';
   }
 }
 
@@ -761,6 +898,10 @@ function fitPhone() {
   const ph = document.querySelector('.phone');
   const s = Math.min(1, (window.innerHeight - 46) / 844, (window.innerWidth - 24) / 390);
   ph.style.transform = 'scale(' + s + ')';
+}
+
+function focusChatInput(e) {
+  if (e && e.target && e.target.id === 'chatInput') { try { e.target.focus(); } catch (err) {} }
 }
 
 function init() {
@@ -802,4 +943,7 @@ function init() {
 }
 
 document.addEventListener('DOMContentLoaded', init);
+
+
+
 

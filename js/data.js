@@ -256,3 +256,13 @@ const BUYER_PREFIX = {
   schoolboy: 'Бро, ', grandpa: 'Сынок, ', mom: 'Молодой человек, ', girl: 'Приветик) ',
   granny: 'Милочек, ', dude: 'Слушай, ', skuf: 'Мужик, ', alt: 'Чувак, ', kid: 'Дяденька, ', plain: ''
 };
+// Акцентные цвета брендов и «настроение» фото
+const BRAND_COLOR = {
+  'Nokia': '#1c4f8a', 'Siemens': '#0f766e', 'Motorola': '#1e40af', 'Fly': '#334155',
+  'Samsung': '#1428a0', 'Sony Ericsson': '#166534', 'BQ': '#7c2d12', 'Philips': '#1d4ed8',
+  'Inoi': '#475569', 'Alcatel': '#9d174d', 'Xiaomi': '#ff6900', 'Redmi': '#ff6900',
+  'Poco': '#f59e0b', 'Apple': '#0f172a', 'iPhone': '#0f172a', 'Honor': '#0e7490',
+  'Huawei': '#b91c1c', 'Realme': '#facc15', 'Oppo': '#0f766e', 'Vivo': '#2563eb',
+  'ZTE': '#334155', 'Meizu': '#1f2937', 'Sony': '#111827', 'Google': '#1a73e8',
+  'Tecno': '#0e7490', 'Infinix': '#c2410c', 'Oukitel': '#334155'
+};
